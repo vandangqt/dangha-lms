@@ -125,6 +125,6 @@ if(removed)await blob.del(removed).catch(()=>{})
 for(let [k,v] of Object.entries(headers))response.setHeader(k,v)
 return response.end(payload)
 }
-}catch(e){console.error(e.name,e.status||'internal');if(!response.headersSent)response.status(e.status||500).json({error:e.status?e.message:'Không thể kết nối kho dữ liệu. Vui lòng thử lại.'})}
+}catch(e){console.error(e.constructor.name,e.code||e.status||'internal',e.status?'':String(e.message).replace(/https?:\S+|[\w-]{18,}/g,'[redacted]').slice(0,170));if(!response.headersSent)response.status(e.status||500).json({error:e.status?e.message:'Không thể kết nối kho dữ liệu. Vui lòng thử lại.'})}
 finally{if(conn)conn.close();fs.rmSync(dir,{recursive:true,force:true})}
 }
