@@ -1,0 +1,8 @@
+node_modules/
+.vercel/
+.env*
+data/
+*.sqlite*
+*.db
+public/upload.js
+Ma-giao-vien*
