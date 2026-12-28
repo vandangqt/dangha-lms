@@ -38,11 +38,34 @@ const token=(req.headers.cookie||'').match(/(?:^|; )dh=([a-f0-9]+)/)?.[1]||''
 const u=one('SELECT id,name,login,role FROM users JOIN sessions ON uid=id WHERE token=? AND expires>?',token,Date.now())
 const first=!one('SELECT id FROM users LIMIT 1')
 if(p==='/state'&&!u)return json({first})
-if(post&&(p==='/register'||p==='/login')){
+const digest=v=>crypto.createHash('sha256').update(v).digest('hex')
+if(post&&['/register','/recover','/issue'].includes(p))db.exec('CREATE TABLE IF NOT EXISTS recovery(uid INTEGER PRIMARY KEY, hash TEXT NOT NULL)')
+function issue(uid){
+const value=rand(16)
+run('INSERT OR REPLACE INTO recovery VALUES(?,?)',uid,digest(value))
+return value
+}
+if(post&&p==='/issue'){
+check(u)
+const user=one('SELECT * FROM users WHERE id=?',u.id)
+check(typeof b.pass==='string'&&b.pass.length<=128&&crypto.timingSafeEqual(await derive(b.pass,user.salt),Buffer.from(user.hash,'hex')),'Mật khẩu hiện tại chưa đúng.')
+return json({recovery:issue(u.id)})
+}
+if(post&&['/register','/login','/recover'].includes(p)){
 const login=field(b.login,60).toLowerCase(),pass=b.pass
 check(typeof pass==='string'&&pass.length>=8&&pass.length<=128,'Mật khẩu cần 8–128 ký tự.',400)
 let user=one('SELECT * FROM users WHERE login=?',login)
+if(p!=='/login')check(/\p{L}/u.test(pass)&&/[0-9]/.test(pass),'Mật khẩu cần có chữ và số.',400)
+if(p==='/recover'){
+const record=user&&one('SELECT hash FROM recovery WHERE uid=?',user.id)
+check(record&&record.hash===digest(String(b.code||'').trim().toLowerCase()),'Tài khoản hoặc mã khôi phục không đúng.',400)
+const salt=rand()
+run('UPDATE users SET salt=?,hash=? WHERE id=?',salt,(await derive(pass,salt)).toString('hex'),user.id)
+run('DELETE FROM sessions WHERE uid=?',user.id)
+return json({recovery:issue(user.id)})
+}
 if(p==='/register'){
+check(login.includes('@')?/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(login):/^[a-z0-9_.-]{3,60}$/.test(login),'Email hoặc tên đăng nhập chưa hợp lệ.',400)
 check(!user,'Tên đăng nhập đã tồn tại.',409)
 if(first)check(crypto.createHash('sha256').update(String(b.setup||'').trim()).digest('hex')===process.env.DH_SETUP_HASH,'Mã kích hoạt giáo viên chưa đúng.')
 let name=field(b.name,60),salt=rand(),hash=(await derive(pass,salt)).toString('hex')
@@ -53,7 +76,7 @@ const recent=(attempts.get(login)||[]).filter(x=>Date.now()-x<60000);check(recen
 const h=await derive(pass,user?.salt||rand());check(user&&crypto.timingSafeEqual(h,Buffer.from(user.hash,'hex')),'Tên đăng nhập hoặc mật khẩu không đúng.',401);attempts.delete(login)
 }
 const t=rand();run('DELETE FROM sessions WHERE token=? OR expires<?',token,Date.now());run('INSERT INTO sessions VALUES(?,?,?)',t,user.id,Date.now()+43200000)
-res.setHeader('Set-Cookie','dh='+t+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=43200');return json(true)
+res.setHeader('Set-Cookie','dh='+t+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=43200');return json(p==='/register'?{recovery:issue(user.id)}:true)
 }
 check(u,'Vui lòng đăng nhập lại.',401)
 const teacher=u.role==='teacher',id=u.id
