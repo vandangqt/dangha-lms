@@ -1,0 +1,1 @@
+import {put} from '@vercel/blob/client';window.sendFile=async (f,x,progress)=>put(x.pathname,f,{access:'private',token:x.token,multipart:f.size>5000000,contentType:f.type,onUploadProgress:progress})

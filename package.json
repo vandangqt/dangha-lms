@@ -1,0 +1,1 @@
+{"private":true,"engines":{"node":"24.x"},"dependencies":{"@vercel/blob":"3.0.1","esbuild":"0.27.4"},"scripts":{"build":"esbuild client.js --bundle --minify --outfile=public/upload.js"}}
