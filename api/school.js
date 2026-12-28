@@ -21,6 +21,7 @@ const route=async()=>{
 const db=conn=new DatabaseSync(path.join(dir,'school.db'))
 db.exec(`PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT,login TEXT UNIQUE,role TEXT,salt TEXT,hash TEXT);
+CREATE TABLE IF NOT EXISTS notes(uid INTEGER,lesson INTEGER,body TEXT,PRIMARY KEY(uid,lesson));
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, uid INTEGER,expires INTEGER);
 CREATE TABLE IF NOT EXISTS rooms(id INTEGER PRIMARY KEY,title TEXT,owner INTEGER,code TEXT UNIQUE);
 CREATE TABLE IF NOT EXISTS members(room INTEGER,uid INTEGER,PRIMARY KEY(room,uid));
@@ -94,13 +95,14 @@ let rooms=all(teacher?'SELECT * FROM rooms WHERE owner=? ORDER BY id DESC':'SELE
 for(let r of rooms){
 r.lessons=all('SELECT l.id,title,body,mime,CASE WHEN mime=? THEN src END video, published,EXISTS(SELECT 1 FROM done WHERE lesson=l.id AND uid=?) finished FROM lessons l WHERE room=? ORDER BY id DESC','youtube',id,r.id)
 if(teacher)r.students=all('SELECT u.id,u.name,u.login,(SELECT count(*) FROM done d JOIN lessons l ON l.id=d.lesson WHERE d.uid=u.id AND l.room=m.room) total FROM users u JOIN members m ON m.uid=u.id WHERE m.room=? ORDER BY u.name',r.id)
-}return json({u,rooms})
+}const videoNotes=Object.fromEntries(all('SELECT lesson,body FROM notes WHERE uid=?',id).map(n=>[n.lesson,n.body]))
+return json({u,rooms,videoNotes})
 }
 if(p==='/create'&&post){check(teacher);run('INSERT INTO rooms(title,owner,code) VALUES(?,?,?)',field(b.title),id,code());return json(true)}
 if(p==='/join'&&post){check(!teacher);let r=one('SELECT id FROM rooms WHERE code=?',field(b.code).toUpperCase());check(r,'Mã lớp không đúng.',404);run('INSERT OR IGNORE INTO members VALUES(?,?)',r.id,id);return json({id:r.id})}
 let room=Number(url.searchParams.get('room')||b.room),lesson=Number(url.searchParams.get('id')||b.lesson)
 let l=one('SELECT * FROM lessons WHERE id=?',lesson||0)
-if(p==='/media'||p==='/finish'||p==='/delete'){check(l,'Không tìm thấy bài.',404);room=l.room}
+if(p==='/memo'||p==='/media'||p==='/finish'||p==='/delete'){check(l,'Không tìm thấy bài.',404);room=l.room}
 let r=one('SELECT * FROM rooms WHERE id=?',room||0)
 check(r&&(r.owner===id||one('SELECT uid FROM members WHERE room=? AND uid=?',room,id)))
 if(p==='/media'&&l.mime!=='youtube'&&!post){
@@ -113,12 +115,13 @@ response.setHeader('Content-Type',l.mime)
 return pipeline(require('node:stream').Readable.fromWeb(upstream.body),response)
 }
 check(post)
+if(p==='/memo'){check(typeof b.body==='string'&&b.body.length<=1200,'Ghi chú dài tối đa 1200 ký tự.',400);run('INSERT OR REPLACE INTO notes(uid,lesson,body) VALUES(?,?,?)',id,lesson,b.body);return json(true)}
 if(p==='/finish'){check(!teacher);run('INSERT OR IGNORE INTO done VALUES(?,?)',id,lesson);return json(true)}
 check(teacher&&r.owner===id)
 if(p==='/rename')run('UPDATE rooms SET title=? WHERE id=?',field(b.title),room)
 else if(p==='/rotate')run('UPDATE rooms SET code=? WHERE id=?',code(),room)
 else if(p==='/remove'){run('DELETE FROM members WHERE room=? AND uid=?',room,Number(b.uid));run('UPDATE rooms SET code=? WHERE id=?',code(),room)}
-else if(p==='/delete'){run('DELETE FROM done WHERE lesson=?',lesson);run('DELETE FROM lessons WHERE id=?',lesson);if(l.mime!=='youtube')removed=l.src}
+else if(p==='/delete'){run('DELETE FROM notes WHERE lesson=?',lesson);run('DELETE FROM done WHERE lesson=?',lesson);run('DELETE FROM lessons WHERE id=?',lesson);if(l.mime!=='youtube')removed=l.src}
 else if(p==='/token'){
 const pathname='videos/'+room+'/'+rand()+ (b.mime==='video/webm'?'.webm':'.mp4')
 const token=await generateClientTokenFromReadWriteToken({pathname,allowedContentTypes:['video/mp4','video/webm'],maximumSizeInBytes:524288000,validUntil:Date.now()+3600000,addRandomSuffix:false,allowOverwrite:false})
