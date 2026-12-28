@@ -10,7 +10,9 @@ const dir=fs.mkdtempSync('/tmp/dh-'),key='data/dangha-v1.sqlite',file=path.join(
 let conn,removed,source
 try{
 for(let round=0;round<5;round++){
+const before=await blob.head(key).catch(e=>{if(e.constructor.name==='BlobNotFoundError')return null;throw e})
 source=await blob.get(key,{access:'private',useCache:false})
+if(!!source!==!!before)continue
 if(source)fs.writeFileSync(file,Buffer.from(await new Response(source.stream).arrayBuffer()))
 else fs.rmSync(file,{force:true})
 let dirty=false,payload,headers={},cookie
@@ -118,13 +120,14 @@ await route()
 conn.close();conn=null
 if(response.headersSent)return
 if(dirty){
-try{await blob.put(key,fs.readFileSync(file),{access:'private',addRandomSuffix:false,allowOverwrite:!!source,...(source?{ifMatch:source.blob.etag}:{}),contentType:'application/octet-stream'})}
+try{await blob.put(key,fs.readFileSync(file),{access:'private',addRandomSuffix:false,allowOverwrite:!!source,...(source?{ifMatch:before.etag}:{}),contentType:'application/octet-stream'})}
 catch(e){if(round<4&&/precondition|already exists|etag/i.test(e.name+e.message))continue;throw e}
 }
 if(removed)await blob.del(removed).catch(()=>{})
 for(let [k,v] of Object.entries(headers))response.setHeader(k,v)
 return response.end(payload)
 }
-}catch(e){console.error(e.constructor.name,e.code||e.status||'internal',e.status?'':String(e.message).replace(/https?:\S+|[\w-]{18,}/g,'[redacted]').slice(0,170));if(!response.headersSent)response.status(e.status||500).json({error:e.status?e.message:'Không thể kết nối kho dữ liệu. Vui lòng thử lại.'})}
+throw Error('Concurrent write')
+}catch(e){console.error(e.constructor.name,e.code||e.status||'internal');if(!response.headersSent)response.status(e.status||500).json({error:e.status?e.message:'Không thể kết nối kho dữ liệu. Vui lòng thử lại.'})}
 finally{if(conn)conn.close();fs.rmSync(dir,{recursive:true,force:true})}
 }
